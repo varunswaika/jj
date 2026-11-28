@@ -833,7 +833,8 @@ fn signature_from_git(signature: gix::actor::SignatureRef) -> Signature {
         "".to_string()
     };
     let time = signature.time().unwrap_or_default();
-    let timestamp = MillisSinceEpoch(time.seconds * 1000);
+    // git accepts times that overflow when converted to milliseconds
+    let timestamp = MillisSinceEpoch(time.seconds.saturating_mul(1000));
     let tz_offset = time.offset.div_euclid(60); // in minutes
     Signature {
         name,
@@ -2246,6 +2247,23 @@ mod tests {
         let signature2 = signature_from_git(git_signature2.to_ref(&mut TimeBuf::default()));
         assert_eq!(signature2.name, "git committer");
         assert!(signature2.email.is_empty());
+    }
+
+    #[test]
+    fn read_out_of_range_timestamp() {
+        // git accepts these times, but they don't fit in i64 milliseconds
+        for (seconds, millis) in [
+            (i64::MAX / 1000 + 1, i64::MAX),
+            (i64::MIN / 1000 - 1, i64::MIN),
+        ] {
+            let git_signature = gix::actor::Signature {
+                name: "git author".into(),
+                email: "git.author@example.com".into(),
+                time: gix::date::Time::new(seconds, 0),
+            };
+            let signature = signature_from_git(git_signature.to_ref(&mut TimeBuf::default()));
+            assert_eq!(signature.timestamp.timestamp, MillisSinceEpoch(millis));
+        }
     }
 
     #[test]
